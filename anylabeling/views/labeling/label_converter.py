@@ -103,7 +103,7 @@ def rle_to_polygons(rle: Dict[str, Any]) -> List[List[float]]:
 
 
 def _box_to_points(xmin, ymin, xmax, ymax):
-    """Return the 4 corners of a box, clockwise from the top level left"""
+    """Return the 4 corners of a box, clockwise from the top-left."""
     return [
         [xmin, ymin],
         [xmax, ymin],
@@ -113,7 +113,7 @@ def _box_to_points(xmin, ymin, xmax, ymax):
 
 
 def _ensure_four_points(points):
-    """Conver an old 2-point rectangle to 4 points, with a warning."""
+    """Convert an old 2-point (diagonal) rectangle to 4 points, with a warning."""
     if len(points) == 2:
         logger.warning(
             "UserWarning: Diagonal vertex mode is deprecated in X-AnyLabeling release v2.2.0 or later.\n"
