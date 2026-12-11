@@ -1699,31 +1699,11 @@ class LabelConverter:
                     if shape_type != "rectangle":
                         continue
 
-                    points = _ensure_four_points(points)
+                    annotation = self._coco_rectangle_annotation(points, label, difficult, annotation_id, image_id)
 
-                    x_min = min(points[0][0], points[2][0])
-                    y_min = min(points[0][1], points[2][1])
-                    x_max = max(points[0][0], points[2][0])
-                    y_max = max(points[0][1], points[2][1])
-
-                    width = x_max - x_min
-                    height = y_max - y_min
-                    bbox = [x_min, y_min, width, height]
-                    area = width * height
-                    if label not in self.classes:
+                    if annotation is None:
                         continue
-                    class_id = self.classes.index(label)
 
-                    annotation = {
-                        "id": annotation_id,
-                        "image_id": image_id,
-                        "category_id": class_id + 1,
-                        "bbox": bbox,
-                        "area": area,
-                        "iscrowd": 0,
-                        "ignore": int(difficult),
-                        "segmentation": [],
-                    }
                     coco_data["annotations"].append(annotation)
                     annotation_id += 1
 
@@ -1832,6 +1812,34 @@ class LabelConverter:
             output_file = osp.join(output_path, "coco_keypoints.json")
 
         self.save_json(coco_data, output_file, indent=4)
+
+    def _coco_rectangle_annotation(self, points, label, difficult, annotation_id, image_id):
+        """Build one COCO annotation for a rectangle, or None if the label is unknown."""
+        points = _ensure_four_points(points)
+
+        x_min = min(points[0][0], points[2][0])
+        y_min = min(points[0][1], points[2][1])
+        x_max = max(points[0][0], points[2][0])
+        y_max = max(points[0][1], points[2][1])
+
+        width = x_max - x_min
+        height = y_max - y_min
+
+        if label not in self.classes:
+            return None
+
+        class_id = self.classes.index(label)
+
+        return {
+            "id": annotation_id,
+            "image_id": image_id,
+            "category_id": class_id + 1,
+            "bbox": [x_min, y_min, width, height],
+            "area": width * height,
+            "iscrowd": 0,
+            "ignore": int(difficult),
+            "segmentation": [],
+        }
 
     def custom_to_dota(self, input_file, output_file):
         data = self.read_json(input_file)
