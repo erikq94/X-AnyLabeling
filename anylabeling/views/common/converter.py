@@ -505,6 +505,100 @@ def handle_convert_command(args):
     )
 
 
+def _run_xlabel2yolo(
+        converter,
+        images,
+        labels,
+        output,
+        classes_file,
+        pose_cfg_file,
+        mode,
+        skip_empty_files,
+):
+    """Convert XLABEL files to YOLO format"""
+    xlabel_ext = LABEL_EXTENSIONS["xlabel"]
+    yolo_ext = LABEL_EXTENSIONS["yolo"]
+
+    if not images:
+        raise ValueError(
+            "--images is required for XLABEL to YOLO conversion"
+        )
+    if not osp.exists(images):
+        raise FileNotFoundError(
+            f"Image directory not found: {images}"
+        )
+
+    if not mode:
+        raise ValueError("--mode is required for YOLO conversion")
+    if mode not in YOLO_TASK_MODES:
+        raise ValueError(
+            f"Invalid mode: {mode}. Must be one of {YOLO_TASK_MODES}"
+        )
+    if mode in ["detect", "segment", "obb"] and not classes_file:
+        raise ValueError(
+            f"--classes is required for yolo {mode} conversion"
+        )
+    elif mode == "pose" and not pose_cfg_file:
+        raise ValueError(
+            "--pose-cfg is required for yolo pose conversion"
+        )
+
+    if not labels:
+        labels = images
+        logger.warning(
+            f"--labels not specified, using image directory: {labels}"
+        )
+
+    if not output:
+        output = images
+        logger.warning(
+            f"--output not specified, using image directory: {output}"
+        )
+    os.makedirs(output, exist_ok=True)
+
+    mode_map = {
+        "detect": "hbb",
+        "segment": "seg",
+        "obb": "obb",
+        "pose": "pose",
+    }
+    yolo_mode = mode_map[mode]
+
+    count = 0
+    image_files = get_image_files(images)
+    for image_file in tqdm(
+        image_files, desc=f"Converting XLABEL to YOLO {mode}"
+    ):
+        label_file = find_matching_file(
+            image_file, labels, xlabel_ext
+        )
+        if label_file is None:
+            if skip_empty_files:
+                continue
+
+            base_name = osp.splitext(osp.basename(image_file))[0]
+            label_file = osp.join(
+                labels, f"{base_name}{xlabel_ext}"
+            )
+
+        output_file = osp.join(
+            output,
+            osp.splitext(osp.basename(image_file))[0] + yolo_ext,
+        )
+        is_empty = converter.custom_to_yolo(
+            label_file, output_file, yolo_mode, skip_empty_files
+        )
+        if not is_empty or not skip_empty_files:
+            count += 1
+
+    print(
+        colored(
+            f"✓ Converted {count} XLABEL files to YOLO {mode} format: {output}",
+            "green",
+        )
+    )
+
+
 def run_conversion(
     task,
     images=None,
@@ -993,83 +1087,15 @@ def run_conversion(
 
         elif "xlabel2" in task:
             if task == "xlabel2yolo":
-                if not images:
-                    raise ValueError(
-                        "--images is required for XLABEL to YOLO conversion"
-                    )
-                if not osp.exists(images):
-                    raise FileNotFoundError(
-                        f"Image directory not found: {images}"
-                    )
-
-                if not mode:
-                    raise ValueError("--mode is required for YOLO conversion")
-                if mode not in YOLO_TASK_MODES:
-                    raise ValueError(
-                        f"Invalid mode: {mode}. Must be one of {YOLO_TASK_MODES}"
-                    )
-                if mode in ["detect", "segment", "obb"] and not classes_file:
-                    raise ValueError(
-                        f"--classes is required for yolo {mode} conversion"
-                    )
-                elif mode == "pose" and not pose_cfg_file:
-                    raise ValueError(
-                        "--pose-cfg is required for yolo pose conversion"
-                    )
-
-                if not labels:
-                    labels = images
-                    logger.warning(
-                        f"--labels not specified, using image directory: {labels}"
-                    )
-
-                if not output:
-                    output = images
-                    logger.warning(
-                        f"--output not specified, using image directory: {output}"
-                    )
-                os.makedirs(output, exist_ok=True)
-
-                mode_map = {
-                    "detect": "hbb",
-                    "segment": "seg",
-                    "obb": "obb",
-                    "pose": "pose",
-                }
-                yolo_mode = mode_map[mode]
-
-                count = 0
-                image_files = get_image_files(images)
-                for image_file in tqdm(
-                    image_files, desc=f"Converting XLABEL to YOLO {mode}"
-                ):
-                    label_file = find_matching_file(
-                        image_file, labels, xlabel_ext
-                    )
-                    if label_file is None:
-                        if skip_empty_files:
-                            continue
-
-                        base_name = osp.splitext(osp.basename(image_file))[0]
-                        label_file = osp.join(
-                            labels, f"{base_name}{xlabel_ext}"
-                        )
-
-                    output_file = osp.join(
-                        output,
-                        osp.splitext(osp.basename(image_file))[0] + yolo_ext,
-                    )
-                    is_empty = converter.custom_to_yolo(
-                        label_file, output_file, yolo_mode, skip_empty_files
-                    )
-                    if not is_empty or not skip_empty_files:
-                        count += 1
-
-                print(
-                    colored(
-                        f"✓ Converted {count} XLABEL files to YOLO {mode} format: {output}",
-                        "green",
-                    )
+                _run_xlabel2yolo(
+                    converter,
+                    images,
+                    labels,
+                    output,
+                    classes_file,
+                    pose_cfg_file,
+                    mode,
+                    skip_empty_files,
                 )
 
             elif task == "xlabel2voc":
