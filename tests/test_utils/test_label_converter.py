@@ -447,6 +447,90 @@ class TestLabelConverterCocoExport(unittest.TestCase):
         self.assertEqual(coco["annotations"][0]["bbox"], [60, 30, 39, 19])
 
 
+class TestLabelConverterMotExport(unittest.TestCase):
+
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
+        classes_file = os.path.join(self.temp_dir.name, "classes.txt")
+
+        with open(classes_file, "w", encoding="utf-8") as f:
+            f.write("person\ncar\n")
+
+        self.converter = LabelConverter(classes_file=classes_file)
+        self.input_dir = os.path.join(self.temp_dir.name, "labels")
+        self.output_dir = os.path.join(self.temp_dir.name, "out")
+
+        os.makedirs(self.input_dir)
+        os.makedirs(self.output_dir)
+
+
+    def _write_frame(self, frame, shapes):
+        label_file = os.path.join(self.input_dir, f"frame-{frame}.json")
+
+        with open(label_file, "w", encoding="utf-8") as f:
+            json.dump({
+                "imagePath": f"frame-{frame}.jpg",
+                "imageWidth": 100,
+                "imageHeight": 50,
+                "shapes": shapes,
+            }, f)
+
+    def _read_output(self, name):
+        with open(os.path.join(self.output_dir, name), encoding="utf-8") as f:
+            return f.read()
+
+
+    def _box(self, label, group_id, x1, y1, x2, y2):
+        return {
+            "label": label,
+            "group_id": group_id,
+            "shape_type": "rectangle",
+            "points": [[x1, y1], [x2, y1], [x2, y2], [x1, y2]],
+        }
+
+
+    def test_mot_export_writes_seqinfo_det_and_gt(self):
+        self._write_frame(1, [self._box("person", 3, 10, 5, 30, 45)])
+        self._write_frame(2, [self._box("car", 4, 55, 12, 95, 38)])
+
+        self.converter.custom_to_mot(self.input_dir, self.output_dir)
+
+        seqinfo = self._read_output("seqinfo.ini")
+        self.assertIn("name = MOT\n", seqinfo)
+        self.assertIn("seqlength = 2\n", seqinfo)
+        self.assertIn("imwidth = 100\n", seqinfo)
+        self.assertIn("imheight = 50\n", seqinfo)
+        self.assertIn("imext = .jpg\n", seqinfo)
+        self.assertEqual(
+            self._read_output("det.txt"), "1,-1,10,5,20,40,1,-1,-1,-1\n2,-1,55,12,40,26,1,-1,-1,-1\n",
+        )
+        self.assertEqual(
+            self._read_output("gt.txt"), "1,3,10,5,20,40,1,0,1\n2,4,55,12,40,26,1,1,1\n",
+        )
+
+
+    def test_mots_export_writes_seqinfo_and_gt(self):
+        polygon = {
+            "label": "car",
+            "group_id": 7,
+            "shape_type": "polygon",
+            "points": [[10, 5], [30, 5], [20, 45]],
+        }
+
+        self._write_frame(1, [polygon])
+
+        self.converter.custom_to_mots(self.input_dir, self.output_dir)
+
+        seqinfo = self._read_output("seqinfo.ini")
+        self.assertIn("name = MOTS\n", seqinfo)
+        self.assertIn("seqlength = 1\n", seqinfo)
+        self.assertEqual(
+            self._read_output("custom_gt.txt"),
+            "1 7 1 50 100 [[10, 5], [30, 5], [20, 45]]\n",
+        )
+
+
 class TestLabelConverterMaskExport(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()

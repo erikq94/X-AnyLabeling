@@ -2005,21 +2005,10 @@ class LabelConverter:
                 1
             ].tofile(output_file)
 
-    def custom_to_mot(self, input_path, save_path):
-        mot_structure = {
-            "sequence": dict(
-                name="MOT",
-                imDir=osp.basename(save_path),
-                frameRate=30,
-                seqLength=None,
-                imWidth=None,
-                imHeight=None,
-                imExt=None,
-            ),
-            "det": [],
-            "gt": [],
-        }
-        seg_len, im_widht, im_height, im_ext = 0, None, None, None
+    def _load_mot_frames(self, input_path):
+        """Read a sequence's label files in frame order.
+        Returns a list of (frame_id, data) and the sequence info
+        (seqLength, imWidth, imHeight, imExt) shared by MOT and MOTS."""
 
         label_file_list = os.listdir(input_path)
         label_file_list.sort(
@@ -2030,37 +2019,75 @@ class LabelConverter:
             )
         )
 
+        frames = []
+        im_width, im_height, im_ext = None, None, None
         for label_file_name in label_file_list:
             if not label_file_name.endswith("json"):
                 continue
             label_file = os.path.join(input_path, label_file_name)
             data = self.read_json(label_file)
 
-            seg_len += 1
-            if im_widht is None:
-                im_widht = data["imageWidth"]
+            if im_width is None:
+                im_width = data["imageWidth"]
             if im_height is None:
                 im_height = data["imageHeight"]
             if im_ext is None:
                 im_ext = osp.splitext(osp.basename(data["imagePath"]))[-1]
 
-            frame_id = osp.splitext(label_file_name.rsplit("_")[-1])[0]
+            frame_id = osp.splitext(label_file_name.split("_")[-1])[0]
             if frame_id.isdigit():
                 frame_id = int(frame_id)
             else:
                 match = re.search(r"\d+", frame_id)
                 frame_id = int(match.group()) if match else 0
 
+            frames.append((frame_id, data))
+
+        info = {
+            "seqLength": len(frames),
+            "imWidth": im_width,
+            "imHeight": im_height,
+            "imExt": im_ext,
+        }
+
+        return frames, info
+
+
+    def _write_seqinfo(self, save_path, name, info):
+        """Write the seqinfo.ini file shared by MOT and MOTS exports."""
+
+        sequence = dict(
+            name=name, imDir=osp.basename(save_path), frameRate=30, **info
+        )
+
+        config = configparser.ConfigParser()
+        config.add_section("Sequence")
+
+        for key, value in sequence.items():
+            config["Sequence"][key] = str(value)
+
+        with open(osp.join(save_path, "seqinfo.ini"), "w") as f:
+            config.write(f)
+
+
+    def custom_to_mot(self, input_path, save_path):
+        frames, info = self._load_mot_frames(input_path)
+        im_width, im_height = info["imWidth"], info["imHeight"]
+        det_rows, gt_rows = [], []
+
+        for frame_id, data in frames:
             for shape in data["shapes"]:
                 if shape["shape_type"] != "rectangle":
                     continue
+
                 difficult = shape.get("difficult", False)
                 if shape["label"] not in self.classes:
                     continue
+
                 class_id = int(self.classes.index(shape["label"]))
                 track_id = int(shape["group_id"]) if shape["group_id"] else -1
                 points = self.clamp_points(
-                    shape["points"], im_widht, im_height
+                    shape["points"], im_width, im_height
                 )
                 points = _ensure_four_points(points)
                 xmin = int(points[0][0])
@@ -2081,110 +2108,47 @@ class LabelConverter:
                     class_id,
                     1,
                 ]
-                mot_structure["det"].append(det)
-                mot_structure["gt"].append(gt)
+                det_rows.append(det)
+                gt_rows.append(gt)
 
-        # Save seqinfo.ini
-        mot_structure["sequence"]["seqLength"] = seg_len
-        mot_structure["sequence"]["imWidth"] = im_widht
-        mot_structure["sequence"]["imHeight"] = im_height
-        mot_structure["sequence"]["imExt"] = im_ext
-        config = configparser.ConfigParser()
-        config.add_section("Sequence")
-        for key, value in mot_structure["sequence"].items():
-            config["Sequence"][key] = str(value)
-        with open(osp.join(save_path, "seqinfo.ini"), "w") as f:
-            config.write(f)
-        # Save det.txt
+
+        self._write_seqinfo(save_path, "MOT", info)
         with open(osp.join(save_path, "det.txt"), "w", encoding="utf-8") as f:
-            for row in mot_structure["det"]:
+            for row in det_rows:
                 f.write(",".join(map(str, row)) + "\n")
-        # Save gt.txt
+
         with open(osp.join(save_path, "gt.txt"), "w", encoding="utf-8") as f:
-            for row in mot_structure["gt"]:
+            for row in gt_rows:
                 f.write(",".join(map(str, row)) + "\n")
+
 
     def custom_to_mots(self, input_path, save_path):
-        mots_structure = {
-            "sequence": dict(
-                name="MOTS",
-                imDir=osp.basename(save_path),
-                frameRate=30,
-                seqLength=None,
-                imWidth=None,
-                imHeight=None,
-                imExt=None,
-            ),
-            "gt": [],
-        }
-        seg_len, im_widht, im_height, im_ext = 0, None, None, None
+        frames, info = self._load_mot_frames(input_path)
+        im_width, im_height = info["imWidth"], info["imHeight"]
+        gt_rows = []
 
-        label_file_list = os.listdir(input_path)
-        label_file_list.sort(
-            key=lambda x: (
-                int(osp.splitext(x.rsplit("-", 1)[-1])[0])
-                if osp.splitext(x.rsplit("-", 1)[-1])[0].isdigit()
-                else 0
-            )
-        )
-
-        for label_file_name in label_file_list:
-            if not label_file_name.endswith("json"):
-                continue
-            label_file = os.path.join(input_path, label_file_name)
-            data = self.read_json(label_file)
-
-            seg_len += 1
-            if im_widht is None:
-                im_widht = data["imageWidth"]
-            if im_height is None:
-                im_height = data["imageHeight"]
-            if im_ext is None:
-                im_ext = osp.splitext(osp.basename(data["imagePath"]))[-1]
-
-            frame_id = osp.splitext(label_file_name.split("_")[-1])[0]
-            if frame_id.isdigit():
-                frame_id = int(frame_id)
-            else:
-                match = re.search(r"\d+", frame_id)
-                frame_id = int(match.group()) if match else 0
-
+        for frame_id, data in frames:
             for shape in data["shapes"]:
                 if shape["shape_type"] != "polygon":
                     continue
+
                 if shape["label"] not in self.classes:
                     continue
+
                 class_id = int(self.classes.index(shape["label"]))
                 track_id = int(shape["group_id"]) if shape["group_id"] else -1
                 points = self.clamp_points(
-                    shape["points"], im_widht, im_height
+                    shape["points"], im_width, im_height
                 )
-                gt = [
-                    frame_id,
-                    track_id,
-                    class_id,
-                    im_height,
-                    im_widht,
-                    points,
-                ]
-                mots_structure["gt"].append(gt)
 
-        # Save seqinfo.ini
-        mots_structure["sequence"]["seqLength"] = seg_len
-        mots_structure["sequence"]["imWidth"] = im_widht
-        mots_structure["sequence"]["imHeight"] = im_height
-        mots_structure["sequence"]["imExt"] = im_ext
-        config = configparser.ConfigParser()
-        config.add_section("Sequence")
-        for key, value in mots_structure["sequence"].items():
-            config["Sequence"][key] = str(value)
-        with open(osp.join(save_path, "seqinfo.ini"), "w") as f:
-            config.write(f)
-        # Save gt.txt
+                gt = [frame_id, track_id, class_id, im_height, im_width, points]
+                gt_rows.append(gt)
+
+        self._write_seqinfo(save_path, "MOTS", info)
         with open(
             osp.join(save_path, "custom_gt.txt"), "w", encoding="utf-8"
         ) as f:
-            for row in mots_structure["gt"]:
+            for row in gt_rows:
                 f.write(" ".join(map(str, row)) + "\n")
 
     def custom_to_odvg(self, image_list, label_path, save_path):
